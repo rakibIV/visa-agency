@@ -1462,11 +1462,14 @@ def change_applicant_status(
 
     from django.utils import timezone
 
+    now = timezone.now()
     applicant.status = new_status
-    applicant.updated_at = timezone.now()
+    applicant.status_updated_at = now
+    applicant.updated_at = now
 
     update_fields = [
         "status",
+        "status_updated_at",
         "updated_at",
     ]
 
@@ -1812,10 +1815,15 @@ def reset_applicant(
     if not initial_status:
         initial_status = get_application_statuses().first()
 
+    from django.utils import timezone
+
+    now = timezone.now()
     old_status = applicant.status
     applicant.status = initial_status
     applicant.agreement = None
-    applicant.save(update_fields=["status", "agreement", "updated_at"])
+    applicant.status_updated_at = now
+    applicant.updated_at = now
+    applicant.save(update_fields=["status", "agreement", "status_updated_at", "updated_at"])
 
     # 5. Record status history
     changed_by_profile = getattr(reset_by, "staff_profile", None) if reset_by and hasattr(reset_by, "staff_profile") else None

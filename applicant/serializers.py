@@ -1190,6 +1190,7 @@ class ApplicantListSerializer(serializers.ModelSerializer):
             "secondary_job_name",
             "status",
             "status_name",
+            "status_updated_at",
             "payment_plan_installments",
             "paid_installments",
             "has_initial_payment",
@@ -1206,6 +1207,7 @@ class ApplicantListSerializer(serializers.ModelSerializer):
             "id",
             "application_id",
             "full_name",
+            "status_updated_at",
             "created_at",
             "updated_at",
         )
@@ -1286,6 +1288,7 @@ class ApplicantSerializer(serializers.ModelSerializer):
         read_only_fields = (
             "created_by",
             "updated_by",
+            "status_updated_at",
         )
 
     def to_internal_value(self, data):
@@ -1596,6 +1599,7 @@ class ApplicantDetailSerializer(serializers.ModelSerializer):
             "secondary_job",
             "secondary_job_name",
             "status",
+            "status_updated_at",
             "slot",
             "slot_month",
             "assigned_staff",

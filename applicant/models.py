@@ -518,6 +518,13 @@ class Applicant(SoftDeleteModel):
         help_text="If enabled, updating applicant status automatically dispatches notification emails.",
     )
 
+    status_updated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Timestamp when the applicant status was last changed.",
+    )
+
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -560,6 +567,11 @@ class Applicant(SoftDeleteModel):
             ),
             models.Index(
                 fields=[
+                    "-status_updated_at",
+                ],
+            ),
+            models.Index(
+                fields=[
                     "visa",
                 ],
             ),
@@ -586,6 +598,10 @@ class Applicant(SoftDeleteModel):
             ),
         ]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._initial_status_id = self.status_id
+
     def clean(self):
         super().clean()
         if self.application_id:
@@ -602,7 +618,21 @@ class Applicant(SoftDeleteModel):
                 self.application_id = None
         else:
             self.application_id = None
+
+        from django.utils import timezone
+        now = timezone.now()
+        if not self.status_updated_at:
+            self.status_updated_at = now
+        elif hasattr(self, "_initial_status_id") and self._initial_status_id is not None and self.status_id != self._initial_status_id:
+            self.status_updated_at = now
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                update_fields = set(update_fields)
+                update_fields.add("status_updated_at")
+                kwargs["update_fields"] = list(update_fields)
+
         super().save(*args, **kwargs)
+        self._initial_status_id = self.status_id
 
     def __str__(self):
         app_id = self.application_id or f"#{self.id}"

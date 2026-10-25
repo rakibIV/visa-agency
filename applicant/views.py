@@ -323,6 +323,7 @@ class ApplicantViewSet(ModelViewSet):
         "full_name",
         "created_at",
         "updated_at",
+        "status_updated_at",
         "date_of_birth",
     ]
 
@@ -1172,10 +1173,15 @@ class ApplicantStatusHistoryViewSet(ApplicantNestedViewSetMixin, ModelViewSet):
         latest_history = ApplicantStatusHistory.objects.filter(
             applicant=applicant,
         ).order_by("-created_at").first()
-        if latest_history and latest_history.id == instance.id and instance.new_status:
-            if applicant.status_id != instance.new_status_id:
+        if latest_history and latest_history.id == instance.id:
+            update_fields = ["updated_at"]
+            if instance.new_status and applicant.status_id != instance.new_status_id:
                 applicant.status = instance.new_status
-                applicant.save(update_fields=["status", "updated_at"])
+                update_fields.append("status")
+            if instance.created_at:
+                applicant.status_updated_at = instance.created_at
+                update_fields.append("status_updated_at")
+            applicant.save(update_fields=update_fields)
 
     def perform_destroy(self, instance):
         applicant = instance.applicant
@@ -1184,9 +1190,10 @@ class ApplicantStatusHistoryViewSet(ApplicantNestedViewSetMixin, ModelViewSet):
             applicant=applicant,
         ).order_by("-created_at").first()
         if latest_history and latest_history.new_status:
-            if applicant.status_id != latest_history.new_status_id:
-                applicant.status = latest_history.new_status
-                applicant.save(update_fields=["status", "updated_at"])
+            applicant.status = latest_history.new_status
+            if latest_history.created_at:
+                applicant.status_updated_at = latest_history.created_at
+            applicant.save(update_fields=["status", "status_updated_at", "updated_at"])
 
 from .serializers import FakeLiveResultSerializer
 class FakeLiveResultViewSet(ModelViewSet):

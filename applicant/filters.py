@@ -169,6 +169,7 @@ class ApplicantFilter(django_filters.FilterSet):
             "agreement": ["exact"],
             "current_country": ["icontains"],
             "created_at": ["date"],
+            "status_updated_at": ["date", "exact", "gte", "lte"],
             "profile__email": ["exact", "icontains"],
             "profile__phone": ["exact", "icontains"],
         }

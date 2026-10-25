@@ -201,12 +201,14 @@ class ApplicantAdmin(admin.ModelAdmin):
         "passport_number",
         "visa",
         "status",
+        "status_updated_at",
         "slot",
         "created_at",
     ]
 
     list_filter = [
         "status",
+        "status_updated_at",
         "visa",
 
         "slot",
@@ -228,6 +230,7 @@ class ApplicantAdmin(admin.ModelAdmin):
 
     readonly_fields = [
         "application_id",
+        "status_updated_at",
         "created_at",
         "updated_at",
     ]
