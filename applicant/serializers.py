@@ -484,6 +484,7 @@ class ApplicantPaymentSerializer(serializers.ModelSerializer):
             "note",
             "important_note",
             "countdown_days",
+            "authorized_signature_image",
             "manual_exchange_rate",
             "created_at",
             "updated_at",
@@ -736,6 +737,8 @@ class ApplicantRefundSerializer(serializers.ModelSerializer):
             "cheque_bank_name",
             "cheque_branch_name",
             "received_by_name",
+            "authorized_signature_image",
+            "method_details",
             "refund_date",
             "generated_from_rejection",
             "bank_detail_snapshot",
@@ -799,6 +802,58 @@ class GenerateRefundSerializer(serializers.Serializer):
         default="",
     )
 
+    refund_date = serializers.DateField(
+        required=False,
+        allow_null=True,
+    )
+
+    refund_percentage = serializers.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+    )
+
+    currency = serializers.CharField(
+        max_length=10,
+        required=False,
+        allow_blank=True,
+        default="EUR",
+    )
+
+    refund_amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+    )
+
+    euro_amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+    )
+
+    refund_method = serializers.CharField(
+        max_length=30,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+
+    authorized_signature_image = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+
+    method_details = serializers.JSONField(
+        required=False,
+        default=dict,
+    )
+
     def save(self, **kwargs):
         applicant = self.context["applicant"]
         user = self.context.get(
@@ -808,10 +863,15 @@ class GenerateRefundSerializer(serializers.Serializer):
         refund = create_refund_for_rejected_applicant(
             applicant,
             created_by=user if getattr(user, "is_authenticated", False) else None,
-            reason=self.validated_data.get(
-                "reason",
-                "",
-            ),
+            reason=self.validated_data.get("reason", ""),
+            refund_date=self.validated_data.get("refund_date"),
+            refund_percentage=self.validated_data.get("refund_percentage"),
+            currency=self.validated_data.get("currency", ""),
+            refund_amount=self.validated_data.get("refund_amount"),
+            euro_amount=self.validated_data.get("euro_amount"),
+            refund_method=self.validated_data.get("refund_method", ""),
+            authorized_signature_image=self.validated_data.get("authorized_signature_image", ""),
+            method_details=self.validated_data.get("method_details") or {},
         )
 
         if refund:

@@ -1004,6 +1004,13 @@ class ApplicantPayment(BaseModel):
         help_text="Target countdown days for status tracking.",
     )
 
+    authorized_signature_image = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Selected company logo/signature/seal image URL for the payment receipt.",
+    )
+
     class Meta:
         ordering = [
             "payment_number",
@@ -1353,6 +1360,19 @@ class ApplicantRefund(BaseModel):
         max_length=200,
         blank=True,
         help_text="Name of the person who collected the cash/cheque.",
+    )
+
+    authorized_signature_image = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Selected company logo/signature/seal image URL for the refund receipt.",
+    )
+
+    method_details = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Method-specific refund disbursement details (Bank Transfer, Cheque, Cash, Western Union).",
     )
 
     bank_detail_snapshot = models.JSONField(

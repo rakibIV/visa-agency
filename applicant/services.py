@@ -1042,6 +1042,7 @@ def create_payment(
     manual_exchange_rate=None,
     generated_by=None,
     countdown_days=None,
+    authorized_signature_image="",
 ):
     """
     Creates a payment for an applicant.
@@ -1077,6 +1078,7 @@ def create_payment(
         note=note,
         important_note=important_note,
         countdown_days=countdown_days,
+        authorized_signature_image=authorized_signature_image or "",
     )
 
     generate_money_receipt_for_payment(
@@ -1251,6 +1253,14 @@ def create_refund_for_rejected_applicant(
     applicant,
     created_by=None,
     reason="",
+    refund_date=None,
+    refund_percentage=None,
+    currency="",
+    refund_amount=None,
+    euro_amount=None,
+    refund_method="",
+    authorized_signature_image="",
+    method_details=None,
 ):
     if not _is_rejected_status(applicant.status):
         raise ValidationError(
@@ -1258,6 +1268,105 @@ def create_refund_for_rejected_applicant(
                 "status": "Applicant must be rejected before refund generation."
             }
         )
+
+    method_details = method_details if isinstance(method_details, dict) else {}
+
+    # Compute 2nd payment EUR base & apply custom percentage (defaults to REFUND_PERCENTAGE = 80%)
+    breakdown = calculate_refund_breakdown(applicant)
+    second_payments_eur = (
+        applicant.payments.filter(installment_type=PaymentInstallmentType.SECOND)
+        .aggregate(total=Sum("euro_amount"))
+        .get("total")
+    )
+    base_eur = (
+        Decimal(str(second_payments_eur)).quantize(Decimal("0.01"))
+        if second_payments_eur is not None and Decimal(str(second_payments_eur)) > Decimal("0.00")
+        else breakdown["refundable_payment_total"]
+    )
+
+    pct = (
+        Decimal(str(refund_percentage)).quantize(Decimal("0.01"))
+        if refund_percentage is not None
+        else breakdown["refund_percentage"]
+    )
+    if pct < Decimal("0.00"):
+        pct = Decimal("0.00")
+    if pct > Decimal("100.00"):
+        pct = Decimal("100.00")
+
+    calc_eur = (base_eur * (pct / Decimal("100.00"))).quantize(Decimal("0.01"))
+    if euro_amount is not None and Decimal(str(euro_amount)) > Decimal("0.00"):
+        calc_eur = Decimal(str(euro_amount)).quantize(Decimal("0.01"))
+
+    non_refundable_eur = max(Decimal("0.00"), (base_eur - calc_eur).quantize(Decimal("0.01")))
+
+    curr_code = (currency or "EUR").strip().upper()[:3] or "EUR"
+    final_amount = (
+        Decimal(str(refund_amount)).quantize(Decimal("0.01"))
+        if refund_amount is not None and Decimal(str(refund_amount)) > Decimal("0.00")
+        else calc_eur
+    )
+    if curr_code == "EUR":
+        final_exchange_rate = Decimal("1.00000000")
+    elif calc_eur > Decimal("0.00") and final_amount > Decimal("0.00"):
+        final_exchange_rate = (final_amount / calc_eur).quantize(Decimal("0.000001"))
+    else:
+        final_exchange_rate = Decimal("1.00000000")
+
+    # Normalize method & extract structured method details
+    method_upper = (refund_method or "").strip().upper()
+    method_map = {
+        "BANK": PaymentMethod.BANK,
+        "BANK_TRANSFER": PaymentMethod.BANK,
+        "CHEQUE": PaymentMethod.CHEQUE,
+        "CASH": PaymentMethod.CASH,
+        "WESTERN_UNION": PaymentMethod.WESTERN_UNION,
+        "MOBILE": PaymentMethod.MOBILE_BANKING,
+        "MOBILE_BANKING": PaymentMethod.MOBILE_BANKING,
+    }
+    resolved_method = method_map.get(method_upper, "")
+
+    bank_detail = getattr(applicant, "refund_bank_detail", None)
+    bank_snapshot = build_refund_bank_snapshot(bank_detail)
+    if not resolved_method:
+        resolved_method = method_map.get(bank_snapshot.get("notes"), "")
+
+    # Merge method_details into bank_detail_snapshot for complete receipt compatibility
+    merged_snapshot = dict(bank_snapshot or {})
+    if method_details:
+        merged_snapshot["is_missing"] = False
+        merged_snapshot["method_details"] = method_details
+        if resolved_method == PaymentMethod.BANK:
+            merged_snapshot["bank_name"] = method_details.get("bank_name") or merged_snapshot.get("bank_name", "")
+            merged_snapshot["branch_name"] = method_details.get("branch_name") or merged_snapshot.get("branch_name", "")
+            merged_snapshot["account_holder_name"] = method_details.get("account_name") or merged_snapshot.get("account_holder_name", "")
+            merged_snapshot["account_number_or_iban"] = method_details.get("account_number") or merged_snapshot.get("account_number_or_iban", "")
+            merged_snapshot["swift_code"] = method_details.get("swift_code", "")
+            merged_snapshot["transfer_date"] = method_details.get("transfer_date", "")
+        elif resolved_method == PaymentMethod.CHEQUE:
+            merged_snapshot["bank_name"] = method_details.get("bank_name", "")
+            merged_snapshot["account_holder_name"] = method_details.get("cheque_payee_name", "")
+            merged_snapshot["branch_name"] = method_details.get("cheque_branch_name", "")
+        elif resolved_method == PaymentMethod.CASH:
+            merged_snapshot["account_holder_name"] = method_details.get("payee_name", "")
+        elif resolved_method == PaymentMethod.WESTERN_UNION:
+            merged_snapshot["bank_name"] = method_details.get("transfer_service") or "Western Union"
+            merged_snapshot["account_holder_name"] = method_details.get("receiver_name", "")
+
+    cheque_number = method_details.get("cheque_number", "") if resolved_method == PaymentMethod.CHEQUE else ""
+    cheque_bank_name = method_details.get("bank_name", "") if resolved_method == PaymentMethod.CHEQUE else ""
+    cheque_branch_name = method_details.get("cheque_branch_name", "") if resolved_method == PaymentMethod.CHEQUE else ""
+    cheque_date_raw = method_details.get("cheque_issue_date") if resolved_method == PaymentMethod.CHEQUE else None
+    cheque_date = cheque_date_raw or None
+    received_by_name = (
+        method_details.get("payee_name")
+        or method_details.get("cheque_payee_name")
+        or method_details.get("receiver_name")
+        or method_details.get("account_name")
+        or ""
+    )
+
+    resolved_refund_date = refund_date or timezone.localdate()
 
     existing = ApplicantRefund.objects.filter(
         applicant=applicant,
@@ -1268,60 +1377,63 @@ def create_refund_for_rejected_applicant(
 
     if existing:
         if existing.refund_status in [RefundStatus.PENDING, RefundStatus.BANK_INFO_MISSING]:
-            breakdown = calculate_refund_breakdown(applicant)
-            if breakdown["refundable_payment_total"] > Decimal("0.00"):
-                existing.refundable_payment_total = breakdown["refundable_payment_total"]
-                existing.refund_amount = breakdown["refund_amount"]
-                existing.non_refundable_amount = breakdown["non_refundable_amount"]
-                existing.currency = "EUR"
-                existing.exchange_rate = Decimal("1.0")
-                existing.euro_amount = breakdown["refund_amount"]
-                existing.save(update_fields=["refundable_payment_total", "refund_amount", "non_refundable_amount", "currency", "exchange_rate", "euro_amount", "updated_at"])
+            existing.refund_percentage = pct
+            existing.refundable_payment_total = base_eur
+            existing.refund_amount = final_amount
+            existing.non_refundable_amount = non_refundable_eur
+            existing.currency = curr_code
+            existing.exchange_rate = final_exchange_rate
+            existing.euro_amount = calc_eur
+            existing.refund_date = resolved_refund_date
+            if resolved_method:
+                existing.refund_method = resolved_method
+            if reason:
+                existing.refund_reason = reason
+            if authorized_signature_image is not None:
+                existing.authorized_signature_image = authorized_signature_image or ""
+            if method_details:
+                existing.method_details = method_details
+                existing.bank_detail_snapshot = merged_snapshot
+                existing.cheque_number = cheque_number
+                existing.cheque_bank_name = cheque_bank_name
+                existing.cheque_branch_name = cheque_branch_name
+                existing.cheque_date = cheque_date
+                existing.received_by_name = received_by_name
+                existing.refund_status = RefundStatus.PENDING
+            existing.save()
         return existing
 
-    breakdown = calculate_refund_breakdown(
-        applicant,
-    )
-
-    if breakdown["refundable_payment_total"] <= Decimal("0.00"):
+    if base_eur <= Decimal("0.00") and final_amount <= Decimal("0.00"):
         return None
 
-    bank_detail = getattr(
-        applicant,
-        "refund_bank_detail",
-        None,
-    )
-    bank_snapshot = build_refund_bank_snapshot(
-        bank_detail,
-    )
-
     refund_status = (
-        RefundStatus.BANK_INFO_MISSING
-        if bank_snapshot.get("is_missing")
-        else RefundStatus.PENDING
+        RefundStatus.PENDING
+        if (method_details or not merged_snapshot.get("is_missing"))
+        else RefundStatus.BANK_INFO_MISSING
     )
-
-    method_map = {
-        "BANK": PaymentMethod.BANK,
-        "MOBILE": PaymentMethod.MOBILE_BANKING,
-        "CASH": PaymentMethod.CASH,
-    }
-    refund_method = method_map.get(bank_snapshot.get("notes"), "")
 
     refund = ApplicantRefund.objects.create(
         applicant=applicant,
         refund_status=refund_status,
-        refund_percentage=breakdown["refund_percentage"],
-        refundable_payment_total=breakdown["refundable_payment_total"],
-        refund_amount=breakdown["refund_amount"],
-        non_refundable_amount=breakdown["non_refundable_amount"],
-        currency="EUR",
-        exchange_rate=Decimal("1.0"),
-        euro_amount=breakdown["refund_amount"],
-        refund_method=refund_method,
+        refund_percentage=pct,
+        refundable_payment_total=base_eur,
+        refund_amount=final_amount,
+        non_refundable_amount=non_refundable_eur,
+        currency=curr_code,
+        exchange_rate=final_exchange_rate,
+        euro_amount=calc_eur,
+        refund_method=resolved_method,
+        refund_date=resolved_refund_date,
         refund_reason=reason,
+        cheque_number=cheque_number,
+        cheque_bank_name=cheque_bank_name,
+        cheque_branch_name=cheque_branch_name,
+        cheque_date=cheque_date,
+        received_by_name=received_by_name,
+        authorized_signature_image=authorized_signature_image or "",
+        method_details=method_details,
         generated_from_rejection=True,
-        bank_detail_snapshot=bank_snapshot,
+        bank_detail_snapshot=merged_snapshot,
         payment_summary_snapshot=build_payment_summary_snapshot(
             applicant,
         ),

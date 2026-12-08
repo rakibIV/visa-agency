@@ -293,6 +293,84 @@ def _apply_lawyer_signature(body, context):
     return cleaned_body + signature_block
 
 
+def _resolve_logo_url(img_url):
+    if not img_url:
+        return ""
+    url = str(img_url).strip()
+    if not url:
+        return ""
+    if url.startswith("http://") or url.startswith("https://") or url.startswith("data:"):
+        return url
+    return f"https://res.cloudinary.com/prfvuhln/{url.lstrip('/')}"
+
+
+def wrap_in_generous_email_template(content, top_left_logo="", top_center_logo=""):
+    left_url = _resolve_logo_url(top_left_logo)
+    center_url = _resolve_logo_url(top_center_logo)
+    has_logos = bool(left_url or center_url)
+
+    logo_block = ""
+    if has_logos:
+        left_img = (
+            f"<img src='{left_url}' alt='Top Left Logo' style='max-height: 48px; max-width: 170px; height: auto; width: auto; object-fit: contain; display: inline-block;' />"
+            if left_url else "&nbsp;"
+        )
+        center_img = (
+            f"<img src='{center_url}' alt='Top Center Logo' style='max-height: 48px; max-width: 170px; height: auto; width: auto; object-fit: contain; display: inline-block;' />"
+            if center_url else "&nbsp;"
+        )
+        logo_block = f"""
+      <table width='100%' cellpadding='0' cellspacing='0' border='0' style='margin-bottom: 24px; padding-bottom: 18px; border-bottom: 1px solid #f1f5f9;'>
+        <tr>
+          <td width='33%' align='left' valign='middle' style='padding-bottom: 18px;'>{left_img}</td>
+          <td width='34%' align='center' valign='middle' style='padding-bottom: 18px;'>{center_img}</td>
+          <td width='33%' align='right' valign='middle' style='padding-bottom: 18px;'>&nbsp;</td>
+        </tr>
+      </table>"""
+
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset='utf-8'>
+  <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+  <style>
+    body {{ font-family: 'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #334155; margin: 0; padding: 24px 16px; }}
+    .generous-card {{ max-width: 580px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 12px rgba(0,0,0,0.03); padding: 30px 28px; }}
+    .generous-content {{ font-size: 15px; line-height: 1.7; color: #334155; }}
+  </style>
+</head>
+<body style="font-family: 'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #334155; margin: 0; padding: 24px 16px;">
+  <div class='generous-card' style="max-width: 580px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 12px rgba(0,0,0,0.03); padding: 30px 28px;">{logo_block}
+    <div class='generous-content' style="font-size: 15px; line-height: 1.7; color: #334155;">
+      {content}
+    </div>
+  </div>
+</body>
+</html>"""
+
+
+def wrap_in_general_email_template(content):
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset='utf-8'>
+  <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+  <style>
+    body {{ font-family: 'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #334155; margin: 0; padding: 24px 16px; }}
+    .general-card {{ max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 12px rgba(0,0,0,0.04); padding: 32px 30px; }}
+    .general-content {{ font-size: 15px; line-height: 1.7; color: #334155; }}
+  </style>
+</head>
+<body style="font-family: 'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #334155; margin: 0; padding: 24px 16px;">
+  <div class='general-card' style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 12px rgba(0,0,0,0.04); padding: 32px 30px;">
+    <div class='general-content' style="font-size: 15px; line-height: 1.7; color: #334155;">
+      {content}
+    </div>
+  </div>
+</body>
+</html>"""
+
+
 def render_email_template(
     *,
     template,
@@ -311,8 +389,29 @@ def render_email_template(
     if body.strip().startswith("<!DOCTYPE") or body.strip().startswith("<html"):
         return subject, body
 
+    is_generous = bool(getattr(template, "is_generous", False))
+    has_status = bool(getattr(template, "status_id", None) or getattr(template, "status", None))
+
+    # 1. Generous Email Template: exact clean layout matching Generous Preview (optional top logos, no colored/flag header)
+    if is_generous:
+        clean_plain_body = re.sub(r"<[^>]*>", "", body)
+        formatted_content = _format_body_content(clean_plain_body, context)
+        full_html = wrap_in_generous_email_template(
+            formatted_content,
+            top_left_logo=getattr(template, "top_left_logo", ""),
+            top_center_logo=getattr(template, "top_center_logo", ""),
+        )
+        return subject, full_html
+
     formatted_content = _format_body_content(body, context)
     formatted_content = _apply_lawyer_signature(formatted_content, context)
+
+    # 2. General / Manual Template (no linked status): clean white card without colored/flag header
+    if not has_status:
+        full_html = wrap_in_general_email_template(formatted_content)
+        return subject, full_html
+
+    # 3. Status Email Template: predesigned colored header with country flag & company reference
     full_html = wrap_in_predesigned_email_template(formatted_content, context)
     return subject, full_html
 

@@ -5,6 +5,7 @@ class PaymentMethod(models.TextChoices):
     BANK = "BANK", "Bank Transfer"
     MOBILE_BANKING = "MOBILE_BANKING", "Mobile Banking"
     CHEQUE = "CHEQUE", "Cheque"
+    WESTERN_UNION = "WESTERN_UNION", "Western Union"
     ONLINE = "ONLINE", "Online Payment"
 
 class PaymentInstallmentType(models.TextChoices):
