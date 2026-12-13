@@ -917,6 +917,39 @@ class ApplicantRefundViewSet(ApplicantNestedViewSetMixin, ModelViewSet):
 
         return Response(self.get_serializer(refund).data, status=status.HTTP_200_OK)
 
+    @action(detail=True, methods=["post"], url_path="cancel")
+    def cancel(self, request, applicant_pk=None, pk=None):
+        refund = self.get_object()
+
+        if refund.refund_status == RefundStatus.CANCELLED:
+            return Response(
+                {"detail": "Refund is already cancelled."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        cancel_reason = (request.data.get("reason") or "").strip()
+        refund.refund_status = RefundStatus.CANCELLED
+        if cancel_reason:
+            existing_notes = (refund.notes or "").strip()
+            note_line = f"[Cancelled] {cancel_reason}"
+            refund.notes = f"{existing_notes}\n{note_line}".strip() if existing_notes else note_line
+        refund.save(update_fields=["refund_status", "notes", "updated_at"])
+
+        # Mark linked refund receipts as void so audit trail stays intact
+        if hasattr(refund, "receipts"):
+            refund.receipts.filter(is_void=False).update(is_void=True)
+
+        return Response(self.get_serializer(refund).data, status=status.HTTP_200_OK)
+
+    def destroy(self, request, *args, **kwargs):
+        refund = self.get_object()
+        if refund.refund_status == RefundStatus.PAID and not getattr(request.user, "is_superuser", False):
+            return Response(
+                {"detail": "Paid refunds cannot be deleted. Please cancel/void the refund instead to preserve the audit trail."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().destroy(request, *args, **kwargs)
+
 
 class ApplicantRefundReceiptViewSet(ApplicantNestedViewSetMixin, ModelViewSet):
 

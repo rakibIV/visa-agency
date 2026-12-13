@@ -1376,7 +1376,13 @@ def create_refund_for_rejected_applicant(
     ).first()
 
     if existing:
-        if existing.refund_status in [RefundStatus.PENDING, RefundStatus.BANK_INFO_MISSING]:
+        if existing.refund_status == RefundStatus.PAID:
+            raise ValidationError(
+                {
+                    "detail": "An active paid refund already exists for this applicant. Cancel/void it first before creating a new refund."
+                }
+            )
+        if existing.refund_status in [RefundStatus.PENDING, RefundStatus.BANK_INFO_MISSING, RefundStatus.APPROVED]:
             existing.refund_percentage = pct
             existing.refundable_payment_total = base_eur
             existing.refund_amount = final_amount
@@ -1451,15 +1457,14 @@ def create_refund_for_rejected_applicant(
 
     if getattr(applicant, "email", None) and getattr(applicant, "send_email_on_status_change", True):
         try:
-            from django.utils import timezone
             from applicant.emailing import enqueue_applicant_email, get_template_by_name
             tmpl = get_template_by_name("Refund Disbursed Notification")
             if tmpl:
                 context = {
                     "refund_number": f"REF-{refund.id}",
-                    "amount": str(breakdown.get("refund_amount", 0)),
-                    "currency": "EUR",
-                    "refund_date": str(timezone.localdate()),
+                    "amount": str(refund.refund_amount),
+                    "currency": refund.currency or "EUR",
+                    "refund_date": str(refund.refund_date or timezone.localdate()),
                     "refund_reason": reason or "N/A",
                 }
                 enqueue_applicant_email(
