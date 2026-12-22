@@ -286,6 +286,13 @@ class AgreementTemplateClauseViewSet(ModelViewSet):
 
         return queryset
 
+    def perform_create(self, serializer):
+        template_id = self.kwargs.get("template_pk")
+        if template_id is not None:
+            serializer.save(template_id=template_id)
+        else:
+            serializer.save()
+
 
 
 
@@ -914,6 +921,86 @@ class ApplicantRefundViewSet(ApplicantNestedViewSetMixin, ModelViewSet):
             except Exception as e:
                 import logging
                 logging.getLogger(__name__).warning(f"Failed to send Refund Payment Sent email: {e}")
+
+        return Response(self.get_serializer(refund).data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path="set-status")
+    def set_status(self, request, applicant_pk=None, pk=None):
+        from django.utils import timezone
+        from applicant.services import _is_rejected_status
+
+        refund = self.get_object()
+        target_status = (request.data.get("status") or "").strip().lower()
+        reason = (request.data.get("reason") or "").strip()
+
+        allowed_statuses = {
+            RefundStatus.DRAFT,
+            RefundStatus.APPROVED,
+            RefundStatus.PAID,
+            RefundStatus.NOT_APPLICABLE,
+        }
+        if target_status not in allowed_statuses:
+            return Response(
+                {"detail": f"Invalid status '{target_status}'. Allowed: draft, approved, paid, not_applicable."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if refund.refund_status == RefundStatus.PAID:
+            return Response(
+                {"detail": "Refund is already PAID (terminal state) and cannot be changed."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        applicant = self.get_applicant()
+
+        if target_status == RefundStatus.APPROVED and not _is_rejected_status(applicant.status):
+            return Response(
+                {"detail": "Applicant must be Rejected in the main workflow before approving the refund for payout."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        update_fields = ["refund_status", "updated_at"]
+        refund.refund_status = target_status
+
+        if target_status == RefundStatus.APPROVED:
+            if getattr(request.user, "is_authenticated", False):
+                refund.approved_by = request.user
+                update_fields.append("approved_by")
+        elif target_status == RefundStatus.PAID:
+            refund.paid_at = timezone.now()
+            update_fields.append("paid_at")
+        elif target_status == RefundStatus.NOT_APPLICABLE:
+            if reason:
+                existing_notes = (refund.notes or "").strip()
+                note_line = f"[Not Applicable] {reason}"
+                refund.notes = f"{existing_notes}\n{note_line}".strip() if existing_notes else note_line
+                update_fields.append("notes")
+            if hasattr(refund, "receipts"):
+                refund.receipts.filter(is_void=False).update(is_void=True)
+
+        refund.save(update_fields=update_fields)
+
+        if target_status == RefundStatus.PAID:
+            template = get_template_by_name("Refund Payment Sent")
+            if template:
+                try:
+                    receipt_number = (
+                        getattr(refund.receipts.first(), "receipt_number", f"REF-{refund.id}")
+                        if hasattr(refund, "receipts")
+                        else f"REF-{refund.id}"
+                    )
+                    snapshot = refund.bank_detail_snapshot or {}
+                    send_applicant_email(
+                        applicant=applicant,
+                        template=template,
+                        refund_amount=str(refund.refund_amount),
+                        receipt_number=receipt_number,
+                        refund_method=refund.refund_method,
+                        refund_method_provider=snapshot.get("bank_name", ""),
+                    )
+                except Exception as e:
+                    import logging
+                    logging.getLogger(__name__).warning(f"Failed to send Refund Payment Sent email: {e}")
 
         return Response(self.get_serializer(refund).data, status=status.HTTP_200_OK)
 

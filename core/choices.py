@@ -29,10 +29,12 @@ class ClauseVisibilityMode(models.TextChoices):
     EXCLUDE = "EXCLUDE", "Except Selected Countries"
 
 class RefundStatus(models.TextChoices):
-    BANK_INFO_MISSING = "bank_info_missing", "Bank Info Missing"
-    PENDING = "pending", "Pending"
+    DRAFT = "draft", "Draft"
     APPROVED = "approved", "Approved"
     PAID = "paid", "Paid"
+    NOT_APPLICABLE = "not_applicable", "Not Applicable"
+    BANK_INFO_MISSING = "bank_info_missing", "Bank Info Missing"
+    PENDING = "pending", "Pending"
     CANCELLED = "cancelled", "Cancelled"
 
 class RefundReason(models.TextChoices):

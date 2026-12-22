@@ -1262,13 +1262,6 @@ def create_refund_for_rejected_applicant(
     authorized_signature_image="",
     method_details=None,
 ):
-    if not _is_rejected_status(applicant.status):
-        raise ValidationError(
-            {
-                "status": "Applicant must be rejected before refund generation."
-            }
-        )
-
     method_details = method_details if isinstance(method_details, dict) else {}
 
     # Compute 2nd payment EUR base & apply custom percentage (defaults to REFUND_PERCENTAGE = 80%)
@@ -1370,19 +1363,23 @@ def create_refund_for_rejected_applicant(
 
     existing = ApplicantRefund.objects.filter(
         applicant=applicant,
-        generated_from_rejection=True,
     ).exclude(
-        refund_status=RefundStatus.CANCELLED,
+        refund_status__in=[RefundStatus.CANCELLED, RefundStatus.NOT_APPLICABLE],
     ).first()
 
     if existing:
         if existing.refund_status == RefundStatus.PAID:
             raise ValidationError(
                 {
-                    "detail": "An active paid refund already exists for this applicant. Cancel/void it first before creating a new refund."
+                    "detail": "Refund is already marked as PAID (terminal state) and cannot be modified."
                 }
             )
-        if existing.refund_status in [RefundStatus.PENDING, RefundStatus.BANK_INFO_MISSING, RefundStatus.APPROVED]:
+        if existing.refund_status in [
+            RefundStatus.DRAFT,
+            RefundStatus.PENDING,
+            RefundStatus.BANK_INFO_MISSING,
+            RefundStatus.APPROVED,
+        ]:
             existing.refund_percentage = pct
             existing.refundable_payment_total = base_eur
             existing.refund_amount = final_amount
@@ -1405,18 +1402,16 @@ def create_refund_for_rejected_applicant(
                 existing.cheque_branch_name = cheque_branch_name
                 existing.cheque_date = cheque_date
                 existing.received_by_name = received_by_name
-                existing.refund_status = RefundStatus.PENDING
+            if existing.refund_status in [RefundStatus.PENDING, RefundStatus.BANK_INFO_MISSING]:
+                existing.refund_status = RefundStatus.DRAFT
             existing.save()
         return existing
 
     if base_eur <= Decimal("0.00") and final_amount <= Decimal("0.00"):
         return None
 
-    refund_status = (
-        RefundStatus.PENDING
-        if (method_details or not merged_snapshot.get("is_missing"))
-        else RefundStatus.BANK_INFO_MISSING
-    )
+    # Default status is DRAFT so admin can enter refund info and print anytime
+    refund_status = RefundStatus.DRAFT
 
     refund = ApplicantRefund.objects.create(
         applicant=applicant,
@@ -1438,7 +1433,7 @@ def create_refund_for_rejected_applicant(
         received_by_name=received_by_name,
         authorized_signature_image=authorized_signature_image or "",
         method_details=method_details,
-        generated_from_rejection=True,
+        generated_from_rejection=_is_rejected_status(applicant.status),
         bank_detail_snapshot=merged_snapshot,
         payment_summary_snapshot=build_payment_summary_snapshot(
             applicant,

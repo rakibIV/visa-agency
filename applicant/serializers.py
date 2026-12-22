@@ -155,37 +155,73 @@ class AgreementTemplateSerializer(serializers.ModelSerializer):
         )
 
     def create(self, validated_data):
+        from django.db import transaction
+        from django.utils.text import slugify
+
         clauses_data = validated_data.pop("clauses", [])
-        template = AgreementTemplate.objects.create(**validated_data)
-        for clause_data in clauses_data:
-            clause_data.pop("id", None)
-            countries = clause_data.pop("countries", [])
-            clause = AgreementTemplateClause.objects.create(
-                template=template, **clause_data
-            )
-            if countries:
-                clause.countries.set(countries)
+        with transaction.atomic():
+            template = AgreementTemplate.objects.create(**validated_data)
+            self._bulk_replace_clauses(template, clauses_data, clear_existing=False)
         return template
 
     def update(self, instance, validated_data):
-        clauses_data = validated_data.pop("clauses", None)
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
+        from django.db import transaction
 
-        if clauses_data is not None:
-            # Remove old clauses and re-create
-            instance.clauses.all().delete()
-            for clause_data in clauses_data:
-                clause_data.pop("id", None)
-                countries = clause_data.pop("countries", [])
-                clause = AgreementTemplateClause.objects.create(
-                    template=instance, **clause_data
-                )
-                if countries:
-                    clause.countries.set(countries)
+        clauses_data = validated_data.pop("clauses", None)
+        with transaction.atomic():
+            for attr, value in validated_data.items():
+                setattr(instance, attr, value)
+            instance.save()
+
+            if clauses_data is not None:
+                self._bulk_replace_clauses(instance, clauses_data, clear_existing=True)
 
         return instance
+
+    def _bulk_replace_clauses(self, template, clauses_data, clear_existing=True):
+        from django.utils.text import slugify
+
+        if clear_existing:
+            template.clauses.all().delete()
+
+        if not clauses_data:
+            return
+
+        clause_objs = []
+        countries_per_idx = []
+        for idx, raw_clause in enumerate(clauses_data):
+            clause_data = dict(raw_clause)
+            clause_data.pop("id", None)
+            countries = clause_data.pop("countries", [])
+            if not clause_data.get("clause_key"):
+                clause_data["clause_key"] = slugify(
+                    clause_data.get("title_en")
+                    or clause_data.get("title_bn")
+                    or clause_data.get("title_ar")
+                    or str(clause_data.get("clause_number", idx + 1))
+                )[:100]
+            clause_objs.append(
+                AgreementTemplateClause(template=template, **clause_data)
+            )
+            countries_per_idx.append(countries)
+
+        created_clauses = AgreementTemplateClause.objects.bulk_create(clause_objs)
+
+        # Bulk-assign M2M countries only for clauses that specify countries
+        m2m_through = AgreementTemplateClause.countries.through
+        m2m_rows = []
+        for clause, countries in zip(created_clauses, countries_per_idx):
+            for country in countries or []:
+                c_id = getattr(country, "pk", country)
+                if c_id is not None:
+                    m2m_rows.append(
+                        m2m_through(
+                            agreementtemplateclause_id=clause.pk,
+                            country_id=c_id,
+                        )
+                    )
+        if m2m_rows:
+            m2m_through.objects.bulk_create(m2m_rows, ignore_conflicts=True)
 
 
 class MailTriggerSerializer(serializers.Serializer):

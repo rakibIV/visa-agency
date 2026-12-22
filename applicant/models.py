@@ -1257,7 +1257,7 @@ class ApplicantRefund(BaseModel):
     refund_status = models.CharField(
         max_length=30,
         choices=RefundStatus.choices,
-        default=RefundStatus.PENDING,
+        default=RefundStatus.DRAFT,
         db_index=True,
     )
 
